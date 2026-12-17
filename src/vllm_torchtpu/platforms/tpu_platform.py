@@ -1280,6 +1280,19 @@ class TpuPlatform(Platform):
         from vllm_torchtpu.layers.adapter import decode_switches
 
         decode_switches.get(vllm_config)
+        if (
+            additional_config_flags.additional_config_bool(
+                vllm_config, additional_config_flags.LM_HEAD_HIDDEN_MAJOR_KEY
+            )
+            and vllm_config.weight_transfer_config is not None
+        ):
+            # In-place updates write the LM head in vLLM's [vocab shard, hidden]
+            # layout.
+            raise ValueError(
+                f"additional_config[{additional_config_flags.LM_HEAD_HIDDEN_MAJOR_KEY!r}]"
+                " does not support in-place weight updates "
+                "(weight_transfer_config). Unset one of them."
+            )
         # Rejects non-bool MoE reference-parity values before any worker starts.
         get_moe_reference_parity(vllm_config)
         # Likewise for non-bool in-graph RoPE, dense SP, or MoE scatter values.

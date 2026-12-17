@@ -49,6 +49,7 @@ def vllm_config():
     config.parallel_config.prefill_context_parallel_size = 1
     config.parallel_config.pipeline_parallel_size = 1
     config.kv_transfer_config = None
+    config.weight_transfer_config = None
     return config
 
 
@@ -92,6 +93,7 @@ def test_startup_rejects_topk_weights_float32_env(monkeypatch, vllm_config, valu
         "tpu_moe_remote_scatter",
         "tpu_attn_batched_rpa",
         "tpu_emit_placement",
+        "tpu_lm_head_hidden_major",
     ],
 )
 def test_startup_rejects_non_bool_additional_config(monkeypatch, vllm_config, key):
@@ -161,3 +163,28 @@ def test_padded_tokens_are_skipped_by_default_with_the_exchange(monkeypatch, env
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     assert envs.environment_variables["TPU_MOE_SKIP_PADDED_TOKENS"]() is skip
+
+
+@patch("vllm_torchtpu.patch_registry.apply")
+@patch("vllm_torchtpu.platforms.tpu_platform.TpuPlatform._prepare_singlehost_tpu_env")
+@pytest.mark.parametrize("weight_transfer", [False, True])
+@pytest.mark.parametrize("hidden_major", [False, True])
+def test_startup_rejects_hidden_major_lm_head_with_weight_transfer(
+    mock_prepare_env,
+    mock_apply_patches,
+    monkeypatch,
+    vllm_config,
+    hidden_major,
+    weight_transfer,
+):
+    """In-place weight updates write vLLM's [vocab shard, hidden] LM head."""
+    monkeypatch.delenv(REMOVED, raising=False)
+    monkeypatch.delenv("TPU_MOE_TOPK_WEIGHTS_FLOAT32", raising=False)
+    vllm_config.additional_config = {"tpu_lm_head_hidden_major": hidden_major}
+    vllm_config.weight_transfer_config = MagicMock() if weight_transfer else None
+
+    if hidden_major and weight_transfer:
+        with pytest.raises(ValueError, match="tpu_lm_head_hidden_major"):
+            TpuPlatform.check_and_update_config(vllm_config)
+    else:
+        TpuPlatform.check_and_update_config(vllm_config)
