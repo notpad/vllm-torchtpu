@@ -21,6 +21,7 @@ import numpy as np
 import torch
 from vllm.v1.outputs import DraftTokenIds
 
+from vllm_torchtpu.layers.core.attention_metadata import stage_h2d_upload
 from vllm_torchtpu.runner.vllm_v1.spec_decode.ngram_proposer import NgramProposer
 from vllm_torchtpu.spec_decode.dflash import DFlashProposer
 from vllm_torchtpu.structured_decoding import gaad
@@ -61,8 +62,9 @@ class SpecDecodeMetadata:
     # scheduling execute_model re-sources the drafts from the device and
     # uploads this only for a chunk with nothing substituted.
     deferred_draft_token_ids_cpu: np.ndarray | None = None
-    # [padded_logits_length] GaaD draft flags (0 EMPTY, 1 MODEL, 2 GRAMMAR),
-    # laid out like draft_token_ids; None without GaaD.
+    # [padded_logits_length] GaaD draft flags (DRAFT_FLAG_EMPTY,
+    # DRAFT_FLAG_MODEL, DRAFT_FLAG_GRAMMAR from gaad.py), laid out like
+    # draft_token_ids; None without GaaD.
     draft_flags: torch.Tensor | None = None
 
     def upload_deferred_draft_token_ids(self, device: torch.device) -> torch.Tensor:
@@ -313,9 +315,7 @@ class SpeculativeDecodingManager:
             return None
         padded_draft_flags = np.zeros(padded_logits_length, dtype=np.int32)
         padded_draft_flags[: flat_flags.shape[0]] = flat_flags
-        return torch.from_numpy(padded_draft_flags).to(
-            self.runner.device, non_blocking=True
-        )
+        return stage_h2d_upload(self.runner, torch.from_numpy(padded_draft_flags))
 
     def get_spec_decode_metadata(
         self,
