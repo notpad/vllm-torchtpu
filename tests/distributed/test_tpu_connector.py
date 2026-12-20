@@ -858,13 +858,17 @@ class TestTPUConnector:
         cache_config = _make_stage3_dsv4_kv_cache_config()
         raiden_pd_env(TPU_RAIDEN_DSV4_ADMISSION="1")
 
-        connector = TPUConnector(cfg, KVConnectorRole.SCHEDULER, cache_config)
+        with (
+            patch.object(
+                TPURaidenConnectorWorker,
+                "_uses_stage3_grouped_pages",
+                return_value=False,
+            ),
+            pytest.raises(NotImplementedError, match="grouped pages"),
+        ):
+            TPUConnector(cfg, KVConnectorRole.SCHEDULER, cache_config)
 
-        raiden_pd_env(TPU_RAIDEN_DSV4_ADMISSION="0")
-        with pytest.raises(NotImplementedError, match="grouped pages"):
-            connector.request_finished_all_groups(MagicMock(), ([1], [2], [3, 4]))
-
-        mock_raiden_sched_cls.return_value.request_finished.assert_not_called()
+        mock_raiden_sched_cls.assert_not_called()
         mock_raiden_worker_cls.assert_not_called()
 
     @patch(f"{_MOD}.TPURaidenConnectorWorker")
@@ -7974,10 +7978,43 @@ class TestStage3TransferGroupsAndRegisterAhead:
             patch.object(
                 TPURaidenConnector, "_build_stage3_transfer_groups", return_value=groups
             ),
+            patch.object(
+                TPURaidenConnectorWorker,
+                "_uses_stage3_grouped_pages",
+                return_value=True,
+            ),
             pytest.raises(NotImplementedError, match="request state"),
         ):
             cache = _make_stage3_hybrid_kv_cache_config(fa_group_index=0)
             TPURaidenConnector(cfg, KVConnectorRole.SCHEDULER, cache)
+
+    @pytest.mark.parametrize("is_producer", [True, False])
+    @pytest.mark.parametrize(
+        "role", [KVConnectorRole.SCHEDULER, KVConnectorRole.WORKER]
+    )
+    def test_grouped_plan_without_grouped_pages_fails_at_startup(
+        self, is_producer, role
+    ):
+        cfg = _make_vllm_config(is_producer=is_producer)
+        groups = (
+            _Stage3TransferGroup(
+                cache_group_index=0, page_tokens=16, request_state=True
+            ),
+        )
+        cache = _make_stage3_hybrid_kv_cache_config(fa_group_index=0)
+        with (
+            patch(f"{_MOD}.validate_raiden_pd_config"),
+            patch.object(
+                TPURaidenConnector, "_build_stage3_transfer_groups", return_value=groups
+            ),
+            patch.object(
+                TPURaidenConnectorWorker,
+                "_uses_stage3_grouped_pages",
+                return_value=False,
+            ),
+            pytest.raises(NotImplementedError, match="grouped pages"),
+        ):
+            TPURaidenConnector(cfg, role, cache)
 
     def test_transfer_group_page_count_and_transfer_pages(self):
         paged = _Stage3TransferGroup(cache_group_index=0, page_tokens=16)
@@ -8395,21 +8432,7 @@ class TestStage3TransferGroupsAndRegisterAhead:
             ),
             patch(f"{_MOD}.tpu_envs.TPU_RAIDEN_TRANSFER_PARALLELISM", 1),
         ):
-            with (
-                patch.object(
-                    TPURaidenConnectorWorker,
-                    "_uses_stage3_grouped_pages",
-                    return_value=False,
-                ),
-                pytest.raises(NotImplementedError, match="grouped pages"),
-            ):
-                conn.request_finished_all_groups(prod_req, ([20],))
-            with patch.object(
-                TPURaidenConnectorWorker,
-                "_uses_stage3_grouped_pages",
-                return_value=True,
-            ):
-                delay, params = conn.request_finished_all_groups(prod_req, ([20],))
+            delay, params = conn.request_finished_all_groups(prod_req, ([20],))
         assert delay is True
         assert params is not None
         assert producer.reqs_to_send["single-state-prod"].group_block_ids == [[20]]

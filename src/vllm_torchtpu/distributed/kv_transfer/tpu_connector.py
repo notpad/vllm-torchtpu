@@ -782,6 +782,14 @@ class TPURaidenConnector(KVConnectorBase_V1, SupportsHMA):
         self._stage3_transfer_groups: tuple[_Stage3TransferGroup, ...] = (
             self._build_stage3_transfer_groups(kv_cache_config)
         )
+        grouped = len(self._stage3_transfer_groups) > 1 or any(
+            group.request_state for group in self._stage3_transfer_groups
+        )
+        if grouped and not self._raiden_worker_type()._uses_stage3_grouped_pages():
+            raise NotImplementedError(
+                "Stage-3 multi-group and request-state transfers require a "
+                "worker that supports grouped pages"
+            )
         self._stage3_fa_group_index = self._stage3_transfer_groups[0].cache_group_index
         self._stage3_mamba_group_indices: list[int] = []
         speculative_depths: set[int] = set()
@@ -890,11 +898,6 @@ class TPURaidenConnector(KVConnectorBase_V1, SupportsHMA):
         )
         group_block_ids = None
         if grouped:
-            if not self._raiden_worker_type()._uses_stage3_grouped_pages():
-                raise NotImplementedError(
-                    "Stage-3 multi-group and request-state transfers require a "
-                    "worker that supports grouped pages"
-                )
             group_block_ids = [
                 list(block_ids[group.cache_group_index])
                 for group in self._stage3_transfer_groups
