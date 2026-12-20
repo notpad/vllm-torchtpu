@@ -875,6 +875,9 @@ class TpuPlatform(Platform):
         "TPU_MOE_A2A_FP8_COMBINE",
         "TPU_MOE_SCATTER_STAGE_SLOTS",
         "TPU_MOE_ROUTER_SOFTMAX_TOPK",
+        # Every TP rank must take the same verify path: the candidate program
+        # exchanges on a mesh of the group.
+        "TPU_CANDIDATE_SAMPLING",
         "VLLM_TPU_INDEXER_KV_CACHE_MODE",
         "TPU_DCP_INDEXER_A2A_MERGE",
         "TPU_DCP_INDEXER_A2A_MIN_TOKENS",
